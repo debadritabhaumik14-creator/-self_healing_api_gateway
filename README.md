@@ -3,6 +3,10 @@
 A lightweight reverse proxy that protects a backend from abusive traffic. It tightens limits for misbehaving IPs, heals on its own, stops sending traffic to a failing upstream, and shows everything on a live dashboard with Slack/Discord alerts.
 
 ## Features
+<img width="992" height="481" alt="image" src="https://github.com/user-attachments/assets/7e7d6d01-8b92-48f2-a4d6-7a895cf3852f" />
+<img width="1273" height="646" alt="image" src="https://github.com/user-attachments/assets/6402c3a0-ddfb-4c9c-86d7-8a25ca10c3c2" />
+
+
 - **Reverse proxy** (FastAPI + httpx) in front of any HTTP service
 - **Adaptive rate limiting** per IP (Redis-backed, sub-millisecond counters):
   - sliding-window log: `BASE_LIMIT` requests per `WINDOW_SECONDS`
