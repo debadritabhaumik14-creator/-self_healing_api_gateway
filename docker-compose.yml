@@ -1,0 +1,15 @@
+services:
+  redis:
+    image: redis:7-alpine
+  upstream:
+    build: .
+    command: uvicorn demo.upstream:app --host 0.0.0.0 --port 9000
+  gateway:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      UPSTREAM_URL: http://upstream:9000
+      REDIS_URL: redis://redis:6379/0
+      TRUST_PROXY: "true"          # demo only, see README
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    depends_on: [redis, upstream]

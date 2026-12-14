@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gateway monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#14202b;--mute:#5d6b78;--line:#d5dce3;--ok:#0f7b6c;--bad:#c8412b;--lat:#3b5bdb;--warn:#b7791f;--grid:#e6ebf0}
+@media (prefers-color-scheme:dark){:root{--bg:#0f161d;--panel:#16202a;--ink:#e7edf2;--mute:#93a1ae;--line:#26333f;--ok:#3cc4ad;--bad:#ff7a63;--lat:#7d96ff;--warn:#e3b04b;--grid:#202c37}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans","Segoe UI",system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 48px}
+header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+h1{font-size:22px;margin:0;font-weight:600}
+.status{color:var(--mute);font-size:13px;display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ok)}.dot.off{background:var(--bad)}
+.strip{display:flex;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:14px}
+.stat{flex:1 1 150px;padding:14px 18px;border-right:1px solid var(--line)}.stat:last-child{border-right:0}
+.stat b{display:block;font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.stat span{color:var(--mute);font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px 18px;margin-bottom:14px}
+.panel h2{font-size:14px;font-weight:600;margin:0 0 10px}
+.big{height:300px}.mid{height:190px}
+.two{display:grid;grid-template-columns:3fr 2fr;gap:14px}.two .panel{margin-bottom:14px}
+@media(max-width:820px){.two{grid-template-columns:1fr}.stat{border-right:0;border-bottom:1px solid var(--line)}}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:6px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;color:var(--bad)}
+ul{list-style:none;margin:0;padding:0}li{padding:8px 0;border-bottom:1px solid var(--line);display:flex;gap:12px}
+li time{color:var(--mute);font-size:13px;min-width:70px}li .k{font-weight:600;min-width:64px}
+.k.spike{color:var(--warn)}.k.ban,.k.circuit{color:var(--bad)}
+.empty{color:var(--mute);padding:6px 0}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Gateway monitor</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">connecting</span></div>
+</header>
+
+<section class="strip">
+  <div class="stat"><b id="rps">0</b><span>requests per second</span></div>
+  <div class="stat"><b id="blocked">0%</b><span>blocked, last minute</span></div>
+  <div class="stat"><b id="p95">0 ms</b><span>p95 latency</span></div>
+  <div class="stat"><b id="p99">0 ms</b><span>p99 latency</span></div>
+  <div class="stat"><b id="circuit">closed</b><span>upstream circuit</span></div>
+</section>
+
+<section class="panel"><h2>Traffic, last 60 seconds</h2><div class="big"><canvas id="traffic"></canvas></div></section>
+
+<div class="two">
+  <section class="panel"><h2>p95 latency per second (ms)</h2><div class="mid"><canvas id="latency"></canvas></div></section>
+  <section class="panel"><h2>Most blocked IPs</h2>
+    <table id="ips"></table><div class="empty" id="ips-empty">No blocked traffic yet.</div></section>
+</div>
+
+<section class="panel"><h2>Alerts</h2><ul id="alerts"></ul><div class="empty" id="alerts-empty">No alerts. Spikes, bans and upstream failures show up here.</div></section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function chart(id, sets, stacked) {
+  return new Chart($(id), {type: 'line', data: {labels: [], datasets: sets}, options: {
+    animation: false, responsive: true, maintainAspectRatio: false,
+    elements: {point: {radius: 0}, line: {tension: .25, borderWidth: 2}},
+    interaction: {mode: 'index', intersect: false},
+    scales: {x: {ticks: {display: false}, grid: {display: false}},
+             y: {beginAtZero: true, stacked, grid: {color: css('--grid')}, ticks: {color: css('--mute')}}},
+    plugins: {legend: {labels: {color: css('--mute'), boxWidth: 12}}}}});
+}
+const traffic = chart('traffic', [
+  {label: 'Allowed', data: [], borderColor: css('--ok'), backgroundColor: css('--ok') + '55', fill: true},
+  {label: 'Blocked', data: [], borderColor: css('--bad'), backgroundColor: css('--bad') + '55', fill: true}], true);
+const latency = chart('latency', [{label: 'p95', data: [], borderColor: css('--lat')}], false);
+
+function setList(ul, empty, rows, build) {
+  ul.replaceChildren(...rows.map(build)); empty.style.display = rows.length ? 'none' : 'block';
+}
+async function tick() {
+  try {
+    const m = await (await fetch('/__gateway/metrics')).json();
+    $('dot').className = 'dot'; $('status').textContent = `live, ${m.total} requests, ${m.store} store`;
+    $('rps').textContent = m.rps; $('blocked').textContent = m.blocked_pct + '%';
+    $('p95').textContent = m.p95 + ' ms'; $('p99').textContent = m.p99 + ' ms'; $('circuit').textContent = m.circuit;
+    const labels = m.series.map(s => new Date(s.t * 1000).toLocaleTimeString());
+    traffic.data.labels = labels;
+    traffic.data.datasets[0].data = m.series.map(s => s.rps - s.blocked);
+    traffic.data.datasets[1].data = m.series.map(s => s.blocked);
+    traffic.update();
+    latency.data.labels = labels; latency.data.datasets[0].data = m.series.map(s => s.p95); latency.update();
+
+    // textContent only: IPs and messages can be attacker-controlled
+    setList($('ips'), $('ips-empty'), m.top_blocked, ([ip, n]) => {
+      const tr = document.createElement('tr');
+      const a = document.createElement('td'), b = document.createElement('td');
+      a.textContent = ip; b.textContent = n; tr.append(a, b); return tr;
+    });
+    setList($('alerts'), $('alerts-empty'), m.alerts, a => {
+      const li = document.createElement('li');
+      const t = document.createElement('time'), k = document.createElement('span'), msg = document.createElement('span');
+      t.textContent = new Date(a.ts * 1000).toLocaleTimeString();
+      k.className = 'k ' + a.kind; k.textContent = a.kind; msg.textContent = a.message;
+      li.append(t, k, msg); return li;
+    });
+  } catch (e) { $('dot').className = 'dot off'; $('status').textContent = 'disconnected'; }
+}
+setInterval(tick, 1000); tick();
+</script>
+</body>
+</html>
